@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- FastAPI SSE 설계 문서 추가: 게이트웨이와 에이전트의 역할, SSE 일반 특성, 이벤트 초안, 유의사항 네 묶음, 구현 세션의 완료 확인 방법
+- SSE 설계 문서의 HTML 판 추가 (`htmls/03-sse-fastapi.html`)
+- 로그 시스템 설계 조사 기록 추가: 주제 8개, 자료 228건(논문 47·글 135·코드 저장소 46)의 기록과 색인
+- 로그 테이블 설계 업무 프롬프트 추가 (`research/log-system/work-prompt.md`): 조사 결론을 설계 원칙 10묶음으로 담음
+- 게이트웨이·에이전트 점검 업무 프롬프트 추가 (`prompts/gateway-role-audit.md`): API 소통, 로그, 예외 처리, 에러 코드 분배
+
 ## [0.2.0] - 2026-11-18
 
 ### Added
