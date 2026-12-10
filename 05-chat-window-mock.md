@@ -9,10 +9,8 @@
 | --- | --- |
 | 코드 전체 | [`htmls/05-chat-window-mock.html`](htmls/05-chat-window-mock.html) (779줄) |
 | 아티팩트 | `https://claude.ai/artifact/GzT79skBd1n8pNXX7xsmDH` (비공개) |
-| 화면 설계의 근거 | [`research/chat-ux/README.md`](research/chat-ux/README.md) (출처 183건) |
-| 동작 설계의 근거 | [`04-chat-context-routing.md`](04-chat-context-routing.md), [`03-sse-fastapi.md`](03-sse-fastapi.md) |
 
-이 문서는 만드는 방법을 설명하고, 코드는 HTML 파일 하나에 있습니다. 문서의 코드 조각은 그 파일에서 옮긴 것입니다.
+이 문서는 다른 문서를 열지 않아도 읽을 수 있게 썼습니다. 동작 설계, 서버 이벤트 초안, 화면 규칙의 근거를 모두 이 안에 옮겨 적었습니다. 함께 보는 파일은 코드가 든 HTML 파일 하나뿐이고, 문서의 코드 조각은 그 파일에서 옮긴 것입니다.
 
 ## 요구는 다섯 가지였습니다
 
@@ -275,11 +273,224 @@ input.addEventListener('keydown', function (e) {
 | `stop()` | 요청을 취소해 서버 쪽 호출까지 닫음 |
 | `cut()` 의 고정 위치 | 실제 연결 오류와 시간 초과 |
 
-이 표는 제안입니다. 이벤트 이름과 형식은 [`03-sse-fastapi.md`](03-sse-fastapi.md) 의 이벤트 초안과 백엔드 합의를 따라야 합니다.
+이 표는 제안입니다. 이벤트 이름과 형식은 아래 초안과 백엔드 합의를 따라야 합니다.
 
-## 정해야 할 것
+## 서버가 보낼 이벤트 초안은 세 종류입니다
 
-선택지 순서가 설계 문서와 다릅니다. [`04-chat-context-routing.md`](04-chat-context-routing.md) 는 "무엇이 틀렸는지 적고 다시 검토"가 1번이고, 이 시안은 "계속 대화"가 1번입니다. 시안은 비용이 큰 동작을 기본 자리에 두지 말라는 조사 근거를 따랐습니다.
+SSE 설계에서 정한 초안입니다. FastAPI 가 내보내는 형식이고, 자바 쪽과 합의한 것은 아닙니다.
+
+| 이벤트 | `data` | 보내는 때 | 시안에서 받는 곳 |
+| --- | --- | --- | --- |
+| `delta` | `{"text": "..."}` | 답변 조각이 올 때마다 | `streamInto()` 의 글자 붙이기 |
+| `done` | `{}` 또는 토큰 사용량 | 정상 종료 직전에 한 번 | `finish()` |
+| `error` | `{"code": "...", "message": "..."}` | 스트림 도중 실패했을 때 한 번 | `cut()` |
+
+- **종료 구분:** `done` 을 받으면 정상 종료입니다. `done` 없이 연결이 닫히면 비정상 종료이고, 시안에서는 `cut()` 으로 갑니다.
+- **연결 유지:** 이벤트가 아니라 주석 줄(`: ping`)로 보냅니다. 화면에는 아무것도 그리지 않습니다.
+- **시작 전의 오류:** 입력 검증이나 인증 실패는 스트림을 열기 전에 상태 코드로 옵니다. 이 경우는 받은 글자가 없으므로 오류 한 줄과 다시 시도만 보여주면 됩니다.
+
+초안에 없어서 더해야 하는 이벤트가 둘 있습니다.
+
+| 필요한 이벤트 | 쓰는 곳 | 담을 것 |
+| --- | --- | --- |
+| 진행 단계 | 생각하는 중의 단계 목록 | 단계 이름과 상태(시작, 끝) |
+| 선택지 | 다시 검토 선택지 | 질문 문구와 항목 목록 |
+
+초안은 이벤트를 종류로 나눠 두었습니다. 종류를 더해도 받는 쪽의 기존 처리는 깨지지 않습니다.
+
+## 선택지가 뜨는 조건은 동작 설계를 따릅니다
+
+시안의 "아니"나 "다시" 두 번은 시연용입니다. 실제로는 채팅 맥락과 경로 판단 설계가 정한 규칙을 따릅니다. 그 설계의 요점을 옮깁니다.
+
+- **신호는 LLM 이, 결정은 코드가 합니다.** 의도 판단 호출이 턴마다 반복의 종류, 불만 정도(0~3), 진행 여부를 냅니다. 코드가 최근 몇 턴의 값을 세어 행동 하나를 고릅니다.
+- **행동은 넷 중 하나이고, 위에서부터 먼저 해당하는 것을 고릅니다.**
+
+| 순서 | 조건 (출발값) | 행동 | 시안의 화면 |
+| --- | --- | --- | --- |
+| 1 | "아까 답 다시 보여줘" 같은 명시적 재요청 | 저장된 답을 다시 보여줌 | 없음 |
+| 2 | 최근 3턴 중 2턴 이상에서 불만이 뚜렷함 | 다시 검토 선택지 | 선택지 |
+| 3 | 최근 5턴에 비슷한 질문이 3개 이상이고 진행이 멈춤 | 정리하고 되물음 | 없음 |
+| 4 | 해당 없음 | 일반 LLM 또는 RAG 로 답함 | 생각하는 중, 답변 받는 중 |
+
+- **한 번 거절하면 5턴 동안 다시 띄우지 않습니다.**
+- **문구에 감정을 언급하지 않습니다.** "화가 나신 것 같아"가 아니라 "이 부분을 다시 검토할까요"로 묻습니다.
+- **그 설계의 선택지 순서:** "무엇이 틀렸는지 적고 다시 검토", "그대로 다시 검토", "계속 대화"입니다.
+
+## 정해야 할 것은 둘입니다
+
+| 질문 | 설계 문서 | 이 시안 | 시안이 그렇게 한 이유 |
+| --- | --- | --- | --- |
+| 선택지 1번이 무엇인가 | 무엇이 틀렸는지 적고 다시 검토 | 계속 대화 | 비용이 큰 동작을 기본 자리에 두지 말라는 조사 근거 |
+| 끊긴 답을 이어서 받을 수 있는가 | 받을 수 없음 | "이어서 받기" 버튼이 있음 | 받은 글자를 살리라는 조사 근거 |
+
+두 번째는 설계와 정면으로 부딪힙니다. SSE 설계는 이렇게 정했습니다. LLM 답변은 중간부터 다시 받을 수 없고, 끊긴 뒤 다시 요청하면 처음부터 새로 생성하며, 이어받기는 범위에 넣지 않습니다. 이 설계대로라면 "이어서 받기"는 만들 수 없습니다. 선택지는 둘입니다.
+
+- **버튼을 "처음부터 다시" 하나로 줄입니다.** 받은 글자는 화면에 남기고, 새 답이 오면 바꿉니다. 지금 설계로 바로 됩니다.
+- **서버가 이어받기를 지원합니다.** 받은 데까지를 프롬프트에 넣어 뒷부분을 이어 쓰게 하는 방식입니다. 설계를 바꿔야 하고, 이어 붙인 자리의 문장이 매끄러운지는 확인하지 못했습니다.
+
+## 화면 규칙의 근거는 조사에서 가져왔습니다
+
+AI 채팅 화면을 어떻게 설계해야 하는지 조사했습니다(2026-12-10). 에이전트 8개가 주제를 하나씩 맡아 원문을 열어 읽었고, 아홉 번째 에이전트가 표본을 다시 확인했습니다.
+
+| 항목 | 값 |
+| --- | --- |
+| 출처 | 183건, 사이트 64곳 |
+| 종류 | 가이드라인 48, 논문 43, 제품 문서 40, 글 22, 사용성 연구 18, 사례 12 |
+| 설계 규칙 | 119개 (측정 25, 가이드라인 61, 관행 33) |
+| 표본 확인 | 16건을 다시 열어 봄. 16건 모두 원문과 맞음 |
+
+- **주제 8개:** 기다림과 스트리밍, 생각 과정과 진행 표시, 선택지와 되묻기, 오류·끊김·대화 복구, 신뢰·출처·피드백, 입력창과 시작 화면, 대화 배치와 긴 답변, 접근성과 공식 가이드라인.
+- **근거 수준:** 측정은 실험이나 측정이 있는 것, 가이드라인은 공식 권고, 관행은 제품들의 관행이나 전문가 의견입니다.
+- **한계:** 건수와 내용은 조사한 에이전트가 보고한 값입니다. 표본 16건 밖의 167건은 사람이 다시 확인하지 않았습니다.
+
+### 숫자로 남은 근거는 다섯 가지입니다
+
+| 근거 | 내용 |
+| --- | --- |
+| 응답 시간 한계 | 0.1초는 즉시, 1초는 생각이 끊기지 않는 한계, 10초는 주의를 붙잡는 한계 |
+| 진행 표시 | 표시를 본 사용자가 없는 사용자보다 약 3배 오래 기다림 |
+| 첫 글자까지의 시간 | 2초·9초·20초 비교(240명). 신뢰도에는 차이가 없었고, 20초에서는 81.5%가 지연을 알아챔 |
+| 읽는 속도 | 사용자 95%가 편한 속도는 초당 13.16단어(영어, 200명). 읽는 속도보다 빠르게 보내도 경험은 더 좋아지지 않음 |
+| 생각 표시 | 생각 표시가 있을 때 이해·신뢰 점수가 71.62, 없을 때 61.72(234명) |
+
+한국어 기준의 측정값은 찾지 못했습니다. 읽는 속도, 줄 길이, 선택지 글자 수 모두 영어 자료입니다.
+
+### 시안에 넣은 규칙 24개와 그 출처
+
+규칙마다 근거 수준과 원문 링크를 적습니다. 링크는 규칙마다 4건까지만 적었고, 넘는 50건은 뺐습니다.
+
+1. **1초 안에 답이 시작되면 진행 표시를 띄우지 않는다** (가이드라인)
+   - [Generative AI loading states](https://cloudscape.design/patterns/genai/genai-loading-states/), AWS Cloudscape Design System
+   - [Response Times: The 3 Important Limits](https://www.nngroup.com/articles/response-times-3-important-limits/), Nielsen Norman Group
+   - [Skeleton Screens 101](https://www.nngroup.com/articles/skeleton-screens/), Nielsen Norman Group
+   - [Progress Indicators Make a Slow System Less Insufferable](https://www.nngroup.com/articles/progress-indicators/), Nielsen Norman Group
+2. **단계 이름을 실제 하는 일로 쓴다** (측정, 가이드라인, 관행)
+   - [Progress Indicators Make a Slow System Less Insufferable](https://www.nngroup.com/articles/progress-indicators/), Nielsen Norman Group
+   - [Generative AI loading states](https://cloudscape.design/patterns/genai/genai-loading-states/), AWS Cloudscape Design System
+   - [Latency optimization](https://developers.openai.com/api/docs/guides/latency-optimization), OpenAI
+   - [Response Times: The 3 Important Limits](https://www.nngroup.com/articles/response-times-3-important-limits/), Nielsen Norman Group
+3. **초 숫자는 10초를 넘을 때만 보이고, 끝나면 한 줄로 접는다** (가이드라인)
+   - [Thinking (Generative AI patterns)](https://cloudscape.design/patterns/genai/thinking/), AWS Cloudscape Design System
+   - [Response Times: The 3 Important Limits](https://www.nngroup.com/articles/response-times-3-important-limits/), Nielsen Norman Group
+   - [Reasoning and tool calls (Stream Chat React)](https://getstream.io/chat/docs/sdk/react/ai-components/reasoning-and-tool-calls/), Stream
+   - [Reasoning (MUI X Chat)](https://mui.com/x/react-chat/ai-and-agents/reasoning/), MUI
+4. **멈추기는 생각하는 중부터 바로 되고, 멈춘 답은 남긴다** (가이드라인)
+   - [Response regeneration](https://cloudscape.design/patterns/genai/response-regeneration), AWS Cloudscape Design System
+   - [Chatbot (AI SDK UI)](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot), Vercel
+   - [Server communication (Carbon AI Chat)](https://chat.carbondesignsystem.com/tag/latest/docs/documents/Server_communication.html), IBM Carbon Design System
+   - [Guidelines for Human-AI Interaction (HAX Design Library)](https://www.microsoft.com/en-us/haxtoolkit/library/), Microsoft
+5. **화면을 답 끝으로 끌어내리지 않고, 넘치면 버튼을 띄운다** (가이드라인, 관행)
+   - [10 Guidelines for Designing Your Site’s AI Chatbots](https://www.nngroup.com/articles/ai-chatbots-design-guidelines/), Nielsen Norman Group
+   - [Generative AI chat](https://cloudscape.design/patterns/genai/generative-AI-chat/), AWS Cloudscape Design System
+   - [Message Scroller (shadcn/ui)](https://ui.shadcn.com/docs/components/message-scroller), shadcn/ui
+   - [Feature Request: Smarter Auto-Scrolling for Long ChatGPT Responses](https://community.openai.com/t/feature-request-smarter-auto-scrolling-for-long-chatgpt-responses/1389613), OpenAI Community
+6. **받은 글자를 50ms 단위로 묶어 그리고, 끝나면 커서를 없앤다** (측정)
+   - [Streaming, Fast and Slow: Cognitive Load-Aware Streaming for Efficient LLM Serving](https://arxiv.org/html/2504.17999v2), arXiv
+   - [Andes: Defining and Enhancing Quality-of-Experience in LLM-Based Text Streaming Services](https://arxiv.org/abs/2404.16283), arXiv
+   - [Chatbot (AI SDK UI)](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot), Vercel
+   - [Understanding Success Criterion 2.2.2: Pause, Stop, Hide](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html), W3C WAI
+7. **동작 버튼은 답이 끝난 뒤에 보이고, 다시 생성은 이전 답을 남긴다** (가이드라인, 관행)
+   - [Response regeneration](https://cloudscape.design/patterns/genai/response-regeneration), AWS Cloudscape Design System
+   - [Regenerate](https://www.shapeof.ai/patterns/regenerate), Shape of AI
+   - [Chatbot (AI SDK UI)](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot), Vercel
+   - [Chat layout (ServiceTitan Anvil AI Kit)](https://anvil.servicetitan.com/docs/kits/ai-kit/patterns/chat-layout), ServiceTitan
+8. **끊기면 받은 글자를 남기고, 직접 멈춘 경우와 구분한다** (측정, 가이드라인, 관행)
+   - [Completions streaming failures (best practices)](https://docs.gloo.com/best-practices/completions-streaming-failures.md), Gloo
+   - [Server communication (Carbon AI Chat)](https://chat.carbondesignsystem.com/tag/latest/docs/documents/Server_communication.html), IBM Carbon Design System
+   - [Designing Stable Interfaces For Streaming Content](https://smashingmagazine.com/2026/05/designing-stable-interfaces-streaming-content/), Smashing Magazine
+   - [Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/), Nielsen Norman Group
+9. **선택지는 3개이고, 비용이 큰 동작을 1번에 두지 않는다** (측정)
+   - [Clarifying the Path to User Satisfaction: An Investigation into Clarification Usefulness](https://ar5iv.labs.arxiv.org/html/2402.01934), Rahmani 외, EACL Findings 2024
+   - [Analyzing and Learning from User Interactions for Search Clarification](https://ar5iv.arxiv.org/html/2006.00166), Microsoft Research (Zamani 외), SIGIR 2020
+   - [Handle approvals and user input (AskUserQuestion)](https://code.claude.com/docs/en/agent-sdk/user-input), Anthropic
+   - [Quick Reply Buttons](https://help.gladly.com/docs/quick-reply-buttons), Gladly
+10. **선택지 질문에 무엇이 막혔는지 적는다** (측정)
+   - [Analyzing and Learning from User Interactions for Search Clarification](https://ar5iv.arxiv.org/html/2006.00166), Microsoft Research (Zamani 외), SIGIR 2020
+   - [Clarifying the Path to User Satisfaction: An Investigation into Clarification Usefulness](https://ar5iv.labs.arxiv.org/html/2402.01934), Rahmani 외, EACL Findings 2024
+   - [Errors + Graceful Failure](https://pair.withgoogle.com/chapter/errors-failing/), Google PAIR
+11. **선택지는 Tab 정지 하나이고, 숫자 키는 선택지 안에서만 듣고, 포커스를 가져가지 않는다** (가이드라인)
+   - [Character Key Shortcuts (Understanding SC 2.1.4)](https://www.w3.org/WAI/WCAG21/Understanding/character-key-shortcuts.html), W3C WAI
+   - [Toolbar Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/), W3C WAI-ARIA APG
+   - [Developing a Keyboard Interface](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/), W3C WAI-ARIA APG
+   - [Radio Group Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/radio/), W3C WAI-ARIA APG
+12. **고른 항목을 대화에 남기고, 고르지 않아도 선택지를 접는다** (가이드라인)
+   - [Quick Replies (Messenger Platform)](https://developers.facebook.com/docs/messenger-platform/send-messages/quick-replies), Meta
+   - [Use button for input (Suggested actions)](https://learn.microsoft.com/en-us/azure/bot-service/bot-builder-howto-add-suggested-actions), Microsoft
+13. **근거 줄을 구체적으로 쓰고, 근거가 없으면 없다고 밝힌다** (측정, 가이드라인)
+   - [Explainable AI in Chat Interfaces](https://www.nngroup.com/articles/explainable-ai/), Nielsen Norman Group
+   - [AI Chatbots Discourage Error Checking](https://www.nngroup.com/articles/ai-chatbots-discourage-error-checking/), Nielsen Norman Group
+   - [Citations](https://shapeof.ai/patterns/citations), Shape of AI
+   - [Citations and Trust in LLM Generated Responses](https://arxiv.org/abs/2501.01303), AAAI 2025 (Ding et al.)
+14. **도움 안 됨에 이유를 묻고, 이어지면 다시 검토로 잇는다** (가이드라인)
+   - [Feedback + Control (People + AI Guidebook)](https://pair.withgoogle.com/chapter/feedback-controls/), Google PAIR
+   - [Constraining Participation: Affordances of Feedback Features in Interfaces to Large Language Models](https://arxiv.org/html/2408.15066v1), arXiv
+   - [Guidelines for Human-AI Interaction (HAX Design Library)](https://www.microsoft.com/en-us/haxtoolkit/library/), Microsoft
+   - [Errors + Graceful Failure](https://pair.withgoogle.com/chapter/errors-failing/), Google PAIR
+15. **일반 면책 문구 대신 행동 문구를 둔다** (가이드라인)
+   - [Explainable AI in Chat Interfaces](https://www.nngroup.com/articles/explainable-ai/), Nielsen Norman Group
+   - [AI Hallucinations: What Designers Need to Know](https://www.nngroup.com/articles/ai-hallucinations/), Nielsen Norman Group
+   - [Generative AI](https://developer.apple.com/design/human-interface-guidelines/generative-ai.md), Apple Human Interface Guidelines
+16. **입력창은 자라고, 답을 기다리는 동안에도 막지 않는다** (가이드라인, 관행)
+   - [CSS field-sizing](https://developer.chrome.com/docs/css-ui/css-field-sizing), Chrome for Developers (Google)
+   - [Prompt Input (AI Elements)](https://elements.ai-sdk.dev/components/prompt-input), Vercel AI SDK
+   - [Chat composer](https://design.online.uga.edu/components/chat/composer/), University of Georgia Online Design System
+   - [Message Queue](https://docs.openwebui.com/features/chat-conversations/chat-features/message-queue), Open WebUI
+17. **후속 질문은 누르면 입력창에 채운다** (가이드라인, 관행)
+   - [Prompt Suggestions](https://www.nngroup.com/articles/prompt-suggestions/), Nielsen Norman Group
+   - [Designing Use-Case Prompt Suggestions](https://www.nngroup.com/articles/designing-use-case-prompt-suggestions/), Nielsen Norman Group
+   - [Conversation starters (Build your first declarative agent)](https://learn.microsoft.com/en-us/training/modules/copilot-declarative-agents-build-your-first/6-conversation-starters), Microsoft Learn
+   - [10 Guidelines for Designing Your Site’s AI Chatbots](https://www.nngroup.com/articles/ai-chatbots-design-guidelines/), Nielsen Norman Group
+18. **할 수 있는 일과 못 하는 일을 한 줄로 쓴다** (가이드라인)
+   - [Guideline 1: Make clear what the system can do](https://www.microsoft.com/en-us/haxtoolkit/guideline/make-clear-what-the-system-can-do/), Microsoft HAX Toolkit
+   - [Mental Models (People + AI Guidebook)](https://pair.withgoogle.com/chapter/mental-models/), Google PAIR
+19. **본문 폭을 제한하고, 내 메시지와 답변을 배치로 구분한다** (가이드라인)
+   - [Understanding Success Criterion 1.4.8: Visual Presentation](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html), W3C WAI
+   - [Line Length Readability (Baymard Institute)](https://baymard.com/blog/line-length-readability), Baymard Institute
+   - [Generative AI chat](https://cloudscape.design/patterns/genai/generative-AI-chat/), AWS Cloudscape Design System
+   - [Chat layout (ServiceTitan Anvil AI Kit)](https://anvil.servicetitan.com/docs/kits/ai-kit/patterns/chat-layout), ServiceTitan
+20. **검토 결과의 결론을 위에 고정한다** (관행)
+   - [An Alternative Chat UI Layout](https://www.goodreads.com/author_blog_posts/26179329-an-alternative-chat-ui-layout?tab=book), Luke Wroblewski (Goodreads 미러)
+   - [Conversations in Space: Non-Linear LLM Interaction in Everyday Use](https://arxiv.org/html/2605.15848), arXiv
+   - [UX Roundup 2026-09-07 (UX Tigers)](https://www.uxtigers.com/post/ux-roundup-20260907), UX Tigers (Jakob Nielsen)
+21. **맥락 사용량을 항상 숫자로 보이지 않는다** (관행)
+   - [Explore the context window](https://code.claude.com/docs/en/context-window), Anthropic (Claude Code Docs)
+   - [Feature Request: Context window usage indicator with threshold alerts (#28962)](https://github.com/anthropics/claude-code/issues/28962), GitHub (anthropics/claude-code)
+22. **상태는 숨긴 알림 칸으로 한 번씩 알리고, 색만으로 구분하지 않는다** (가이드라인, 관행)
+   - [Understanding Success Criterion 4.1.3: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html), W3C WAI
+   - [Accessible Streaming Chat UI](https://azukiazusa.dev/en/blog/accessible-streaming-chat-ui), azukiazusa.dev
+   - [ARIA live regions](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions), MDN
+   - [Screen Reader Experience Analysis on Claude.ai](https://dev.to/wiscer/screen-reader-experience-analysis-on-claudeai-433a), DEV Community
+23. **글자와 선의 색 대비를 지킨다** (가이드라인)
+   - [Understanding SC 1.4.3: Contrast (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html), W3C WAI
+   - [Understanding SC 1.4.11: Non-text Contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html), W3C WAI
+24. **한글 조합 중에는 키를 가로채지 않는다** (가이드라인, 관행)
+   - [IME-safe enter-to-submit](https://developer.chrome.com/docs/modern-web-guidance/guides/forms/ime-safe-enter-submit), Chrome for Developers (Google)
+   - [Korean KeyboardEvent Error in React](https://junhyunny.github.io/react/typescript/korean-keyboard-event-error), Junhyunny's Devlogs
+   - [Two Pitfalls in React During IME Composition — Enter to Submit and Debounce Auto-Search](https://dev.classmethod.jp/en/articles/react-ime-composition-pitfalls/), Classmethod DevelopersIO
+   - [Critical i18n: IME Enter key triggers unintended submission in Chat and AskQuestion](https://forum.cursor.com/t/critical-i18n-ime-enter-key-triggers-unintended-submission-in-chat-and-askquestion-completely-breaks-cjk-input-for-1-5-billion-users/154276), Cursor Community Forum
+
+### 넣지 않은 규칙은 여덟 가지입니다
+
+| 규칙 | 넣지 않은 이유 |
+| --- | --- |
+| 문단 끝 인용 번호와 미리보기 | 검토 결과가 짧아 근거 줄 하나로 충분하다고 봤습니다 |
+| 다시 검토 전에 계획을 보여주고 확인받기 | 선택지 자체가 확인이라 두 번 묻게 됩니다 |
+| 보낸 메시지 수정 | 시안이 다루는 상태 밖입니다 |
+| 담당자에게 넘기기 | 넘길 체계가 있는지 모릅니다 |
+
+| 규칙 | 넣지 않은 이유 |
+| --- | --- |
+| 답을 기다리는 동안 보낸 글을 쌓아 두기 | 지금은 Enter 를 무시하고 적어 둔 글을 그대로 둡니다 |
+| Ctrl+Enter 로 보내기 설정 | 설정 화면이 없습니다 |
+| 오른쪽 질문 타임라인, 대화 검색 | 대화가 길어졌을 때의 기능이라 뒤로 미뤘습니다 |
+| 의견이 갈린 곳을 답에 드러내기 | 화면이 아니라 답변 내용의 문제입니다 |
+
+### 근거가 엇갈리거나 없는 곳이 있습니다
+
+- **경과 시간 표시:** 실시간 초 숫자를 보일지는 가이드와 제품 관행이 서로 다릅니다. 비교 실험은 찾지 못했습니다. 시안은 10초를 넘을 때만 보이는 쪽을 골랐습니다.
+- **멈춘 뒤의 포커스:** 다시 시도 버튼으로 옮기라는 권고와 입력창에 두라는 권고가 함께 있습니다. 시안은 입력창에 둡니다.
+- **반복 횟수:** 같은 질문이 몇 번 반복되면 다시 검토를 제안할지에 대한 수치는 찾지 못했습니다.
+- **한국어:** 한국어 사용자를 대상으로 한 측정은 어느 주제에서도 찾지 못했습니다.
 
 ## 확인하지 못한 것
 
