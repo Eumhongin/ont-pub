@@ -20,6 +20,9 @@ HTML 판은 GitHub 에서 코드로 보입니다. 내려받아 브라우저로 �
 | --- | --- |
 | [로그 시스템 조사 기록](research/log-system/README.md) | 로그 테이블 설계를 위한 주제 8개의 조사. 논문 47·글 135·코드 저장소 46건 |
 | [로그 테이블 설계 프롬프트](research/log-system/work-prompt.md) | 조사 결론을 설계 원칙 10묶음으로 담은 업무 지시문 |
+| [CoD 토론 최종 구현 문서](reports/2026-12-11-cod-debate-implementation.md) | 확정된 결정으로 정리한 구현 명세. 라운드별 구현, 판정기 전환, SSE 이벤트, 공격성 지표, 예시 시나리오 |
+| [CoD 토론 설계 보고서](reports/2026-12-11-cod-debate-rag-gating.md) | 토론에서 RAG 호출을 줄이는 설계와 공격성 지표. 조사 출처 170건 |
+| [Jev 류 결정 모델 정리](docs/jev-decision-models.md) | 글을 쓰지 않고 선택지와 확률만 돌려주는 빠른 판정 모델. API, 값과 지연, 한계, 같은 부류의 모델 |
 | [AI 채팅 UX 조사 기록](research/chat-ux/README.md) | 채팅 화면 설계를 위한 주제 8개의 조사. 출처 183건, 설계 규칙 119개 |
 | [게이트웨이·에이전트 점검 프롬프트](prompts/gateway-role-audit.md) | API 소통, 로그, 예외 처리, 에러 코드 분배 네 관점의 점검 지시문 |
 | [앱 UI 움직임 용어 모음](images/ui-animation-terms.png) | 스피너, 스켈레톤, 토스트 등 움직임 36가지 이름을 모은 참고 화면 |
